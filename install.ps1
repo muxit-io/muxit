@@ -41,34 +41,59 @@ Write-Host "  Install path: $InstallPath"
 
 # 1. Fetch release metadata
 Write-Section "Fetching latest release"
+$base = "https://github.com/$repo/releases"
+$tag = $null
+$zipUrl = $null
+$checksumUrl = $null
 try {
     $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing
+    $tag = $release.tag_name
+    $zipAsset = $release.assets | Where-Object { $_.name -like $zipPattern } | Select-Object -First 1
+    if (-not $zipAsset) { throw "Release $tag is missing a $zipPattern asset" }
+    $zipName = $zipAsset.name
+    $zipUrl = $zipAsset.browser_download_url
+    $checksumAsset = $release.assets | Where-Object { $_.name -eq $checksumName } | Select-Object -First 1
+    if ($checksumAsset) { $checksumUrl = $checksumAsset.browser_download_url }
 } catch {
-    throw "Failed to reach GitHub Releases API: $($_.Exception.Message)"
+    if ($tag) { throw }
+    # The API allows 60 anonymous requests an hour per IP address and answers
+    # 403 beyond that. The release page itself has no such limit: it redirects
+    # to /releases/tag/<tag>, and the assets have predictable names.
+    Write-Host "  GitHub API unavailable ($($_.Exception.Message)); using the release page instead."
+    try {
+        $req = [System.Net.WebRequest]::Create("$base/latest")
+        $req.Method = 'HEAD'
+        $req.UserAgent = 'muxit-installer'
+        $resp = $req.GetResponse()
+        $finalUrl = $resp.ResponseUri.AbsoluteUri
+        $resp.Close()
+    } catch {
+        throw "Failed to reach GitHub Releases: $($_.Exception.Message)"
+    }
+    if ($finalUrl -notmatch '/releases/tag/([^/?#]+)$') {
+        throw "Could not find the latest release at $base/latest"
+    }
+    $tag = $Matches[1]
+    $zipName = "muxit-win-x64-$tag.zip"
+    $zipUrl = "$base/download/$tag/$zipName"
+    $checksumUrl = "$base/download/$tag/$checksumName"
 }
-$tag = $release.tag_name
 Write-Host "  Version: $tag"
-
-$zipAsset = $release.assets | Where-Object { $_.name -like $zipPattern } | Select-Object -First 1
-if (-not $zipAsset) { throw "Release $tag is missing a $zipPattern asset" }
-$zipName = $zipAsset.name
-
-$checksumAsset = $release.assets | Where-Object { $_.name -eq $checksumName } | Select-Object -First 1
 
 # 2. Download zip + checksums
 Write-Section "Downloading $zipName"
 $tempDir = Join-Path $env:TEMP "muxit-install-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 $zipPath = Join-Path $tempDir $zipName
-Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $zipPath -UseBasicParsing
+Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
 $sizeMB = '{0:N1}' -f ((Get-Item $zipPath).Length / 1MB)
 Write-Host "  Downloaded ($sizeMB MB)"
 
 # 3. Verify checksum
-if ($checksumAsset) {
+if ($checksumUrl) {
     Write-Section "Verifying checksum"
     $checksumPath = Join-Path $tempDir $checksumName
-    Invoke-WebRequest -Uri $checksumAsset.browser_download_url -OutFile $checksumPath -UseBasicParsing
+    Invoke-WebRequest -Uri $checksumUrl -OutFile $checksumPath -UseBasicParsing
     $expected = (Get-Content $checksumPath | Where-Object { $_ -match "\s+$zipName$" } | Select-Object -First 1)
     if ($expected) {
         $expectedHash = ($expected -split '\s+')[0].ToLower()

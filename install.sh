@@ -214,35 +214,49 @@ fi
 
 # ─── 4. Find latest release ──────────────────────────────────────────────────
 section "Latest release"
-release_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest")" \
-  || die "Failed to query GitHub Releases API."
+releases_base="https://github.com/${REPO}/releases"
+if release_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest")"; then
+  tag="$(printf '%s' "$release_json" | grep -oE '"tag_name":\s*"[^"]+"' | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+  [[ -n "$tag" ]] || die "Could not parse tag_name from GitHub Releases API."
+  info "Version: $tag"
 
-tag="$(printf '%s' "$release_json" | grep -oE '"tag_name":\s*"[^"]+"' | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
-[[ -n "$tag" ]] || die "Could not parse tag_name from GitHub Releases API."
-info "Version: $tag"
+  # Anchor on the exact tag — releases sometimes carry stale tarballs from
+  # previous versions, and we must not silently install one of those.
+  tag_re="${tag//./\\.}"
+  tar_name="muxit-${RID}-${tag}.tar.gz"
+  tar_url="$(printf '%s' "$release_json" \
+    | grep -oE '"browser_download_url":\s*"[^"]+"' \
+    | sed -E 's/.*"([^"]+)".*/\1/' \
+    | grep -E "/muxit-${RID}-${tag_re}\.tar\.gz$" | head -1)"
+  if [[ -z "$tar_url" ]]; then
+    if [[ "$RID" == "linux-arm64" ]]; then
+      die "Release $tag has no $tar_name asset. linux-arm64 builds were added in v0.32.0 — older releases ship x64 only."
+    fi
+    if [[ "$RID" == osx-* ]]; then
+      die "Release $tag has no $tar_name asset. macOS builds are newly added — only releases that ship an osx-* archive can be installed this way."
+    fi
+    die "Release $tag has no $tar_name asset."
+  fi
 
-# Anchor on the exact tag — releases sometimes carry stale tarballs from
-# previous versions, and we must not silently install one of those.
-tag_re="${tag//./\\.}"
-tar_name="muxit-${RID}-${tag}.tar.gz"
-tar_url="$(printf '%s' "$release_json" \
-  | grep -oE '"browser_download_url":\s*"[^"]+"' \
-  | sed -E 's/.*"([^"]+)".*/\1/' \
-  | grep -E "/muxit-${RID}-${tag_re}\.tar\.gz$" | head -1)"
-if [[ -z "$tar_url" ]]; then
-  if [[ "$RID" == "linux-arm64" ]]; then
-    die "Release $tag has no $tar_name asset. linux-arm64 builds were added in v0.32.0 — older releases ship x64 only."
-  fi
-  if [[ "$RID" == osx-* ]]; then
-    die "Release $tag has no $tar_name asset. macOS builds are newly added — only releases that ship an osx-* archive can be installed this way."
-  fi
-  die "Release $tag has no $tar_name asset."
+  cs_url="$(printf '%s' "$release_json" \
+    | grep -oE '"browser_download_url":\s*"[^"]+"' \
+    | sed -E 's/.*"([^"]+)".*/\1/' \
+    | grep -E '/checksums\.txt$' | head -1)"
+else
+  # The API allows 60 anonymous requests an hour per IP address and answers
+  # 403 beyond that. The release page has no such limit: it redirects to
+  # /releases/tag/<tag>, and the assets have predictable names.
+  warn "GitHub API unavailable, using the release page instead."
+  final_url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "${releases_base}/latest")" \
+    || die "Failed to reach GitHub Releases."
+  tag="${final_url##*/releases/tag/}"
+  [[ "$final_url" == */releases/tag/* && -n "$tag" && "$tag" != */* ]] \
+    || die "Could not find the latest release at ${releases_base}/latest"
+  info "Version: $tag"
+  tar_name="muxit-${RID}-${tag}.tar.gz"
+  tar_url="${releases_base}/download/${tag}/${tar_name}"
+  cs_url="${releases_base}/download/${tag}/checksums.txt"
 fi
-
-cs_url="$(printf '%s' "$release_json" \
-  | grep -oE '"browser_download_url":\s*"[^"]+"' \
-  | sed -E 's/.*"([^"]+)".*/\1/' \
-  | grep -E '/checksums\.txt$' | head -1)"
 
 # ─── 5. Download + verify ────────────────────────────────────────────────────
 tmpdir="$(mktemp -d -t muxit-install-XXXXXX)"
