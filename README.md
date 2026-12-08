@@ -85,6 +85,14 @@ your driver SDK version against the runtime release notes.
 - **Security**: see [SECURITY.md](SECURITY.md) — do not file public
   issues for vulnerabilities.
 
+## Supporting Muxit
+
+Muxit is free and stays free. If it is useful in your lab, a tip through
+[GitHub Sponsors](https://github.com/sponsors/lampmaker), one-time or
+monthly, helps pay for new drivers, fixes and the work of opening up its
+source. The app has the same link on its Welcome page, in Settings and
+under **Help → Support the development of Muxit…**.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). The most useful contributions
